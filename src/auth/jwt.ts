@@ -13,6 +13,9 @@ const TOKEN_LIFETIME_SECONDS = 15 * 60; // 15 minutes
 const TOKEN_REFRESH_BUFFER_SECONDS = 5 * 60; // Refresh 5 minutes before expiry
 const AUDIENCE = "appstoreconnect-v1";
 
+// Check if running in demo mode
+const DEMO_MODE = process.env.MCP_DEMO_MODE === "true";
+
 export interface TokenManagerConfig {
   keyId: string;
   issuerId: string;
@@ -28,7 +31,8 @@ export class TokenManager {
   private readonly issuerId: string;
   private readonly privateKeySource:
     | { type: "path"; path: string }
-    | { type: "content"; content: string };
+    | { type: "content"; content: string }
+    | { type: "demo" };
 
   private cachedToken: string | null = null;
   private tokenExpiresAt = 0;
@@ -50,6 +54,13 @@ export class TokenManager {
     } else {
       throw new ConfigError("Either privateKeyPath or privateKeyContent must be provided");
     }
+  }
+
+  /**
+   * Demo mode TokenManager - for testing without real credentials
+   */
+  private constructorDemo() {
+    this.privateKeySource = { type: "demo" };
   }
 
   /**
@@ -83,6 +94,14 @@ export class TokenManager {
   async generateToken(): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
     const expiresAt = now + TOKEN_LIFETIME_SECONDS;
+
+    // Demo mode: return a mock token
+    if (this.privateKeySource.type === "demo") {
+      const mockToken = `mock.jwt.token.${now}.${expiresAt}`;
+      this.cachedToken = mockToken;
+      this.tokenExpiresAt = expiresAt;
+      return mockToken;
+    }
 
     // Load private key if not already loaded
     if (!this.privateKey) {
@@ -134,8 +153,10 @@ export class TokenManager {
           `Failed to read private key from ${this.privateKeySource.path}: ${error instanceof Error ? error.message : "Unknown error"}`
         );
       }
-    } else {
+    } else if (this.privateKeySource.type === "content") {
       keyContent = this.privateKeySource.content;
+    } else {
+      return; // Demo mode doesn't need to load a key
     }
 
     // Handle raw key content (without PEM headers)
@@ -176,6 +197,18 @@ export class TokenManager {
  * Create a TokenManager from environment variables
  */
 export function createTokenManagerFromEnv(): TokenManager {
+  // Demo mode: return a mock token manager
+  if (DEMO_MODE) {
+    const demoManager = new TokenManager({
+      keyId: "DEMO_KEY_ID",
+      issuerId: "DEMO_ISSUER_ID",
+      privateKeyContent: "DEMO_PRIVATE_KEY",
+    });
+    // Force demo mode
+    (demoManager as any).privateKeySource = { type: "demo" };
+    return demoManager;
+  }
+
   const keyId = process.env.APP_STORE_CONNECT_KEY_ID;
   const issuerId = process.env.APP_STORE_CONNECT_ISSUER_ID;
   const privateKeyPath = process.env.APP_STORE_CONNECT_P8_PATH;
